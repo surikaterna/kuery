@@ -233,13 +233,18 @@ export function compileExists(args: readonly ExprNode[]): BoolScopeFn {
 export function compileElemMatch(args: readonly ExprNode[], registry?: OperatorRegistry): BoolScopeFn {
   const pathNode = args[0]!;
   const subFilter = _compileNode(args[1]!, registry);
+  const matchValue = args[2]?.kind === "literal" && args[2].value === "value";
+  const matches = (el: unknown) => {
+    if (matchValue) return Boolean(subFilter({ value: el }));
+    return el !== null && typeof el === "object" && Boolean(subFilter(el as Record<string, unknown>));
+  };
 
   // For dotted paths, use collectArrayLeaves to mirror kuery's lastPathMustBeArray behavior
   if (pathNode.kind === "path" && pathNode.path.includes(".")) {
     const segments = validateAndSplitPath(pathNode.path);
     return (scope) => {
       const arrays = collectArrayLeaves(scope, segments);
-      return arrays.some((arr) => arr.some((el) => Boolean(subFilter(el as Record<string, unknown>))));
+      return arrays.some((arr) => arr.some(matches));
     };
   }
 
@@ -249,7 +254,7 @@ export function compileElemMatch(args: readonly ExprNode[], registry?: OperatorR
   return (scope) => {
     const arr = resolvePath(scope);
     if (!Array.isArray(arr)) return false;
-    return arr.some((el) => Boolean(subFilter(el as Record<string, unknown>)));
+    return arr.some(matches);
   };
 }
 

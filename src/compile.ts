@@ -28,6 +28,12 @@ function isOperatorObject(value: unknown): value is Record<string, unknown> {
   return keys.length > 0 && keys.every((k) => k.startsWith("$"));
 }
 
+function isElementCondition(value: unknown): value is Query {
+  return isOperatorObject(value) && Object.keys(value).every((key) =>
+    key === "$not" ? isElementCondition(value[key]) : !LOGICAL_OPS.has(key),
+  );
+}
+
 function makePath(field: string): ExprNode {
   return { kind: "path", path: field };
 }
@@ -72,7 +78,14 @@ function compileFieldOperators(field: string, operators: Record<string, unknown>
       if (value === null || typeof value !== "object" || Array.isArray(value)) {
         throw new KueryError("KUERY_PARSE_INVALID_ARGUMENTS", "$elemMatch requires an object sub-query");
       }
-      nodes.push({ kind: "op", op: "$elemMatch", args: [makePath(field), compile(value as Query)] });
+      // A field-operator query applies to the element itself. Bind it to a
+      // single field so it can use the same operators as a normal field.
+      if (isElementCondition(value)) {
+        const condition = compileFieldOperators("value", value);
+        nodes.push({ kind: "op", op: "$elemMatch", args: [makePath(field), condition, makeLiteral("value")] });
+      } else {
+        nodes.push({ kind: "op", op: "$elemMatch", args: [makePath(field), compile(value as Query)] });
+      }
       continue;
     }
 

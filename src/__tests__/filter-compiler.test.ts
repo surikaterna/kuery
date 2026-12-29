@@ -125,6 +125,41 @@ describe("compileFilter", () => {
     expect(filter({ orders: "not-array" })).toBe(false);
   });
 
+  test("$elemMatch skips non-documents in field queries", () => {
+    const doc = { items: [null, 1, "x", { qty: 2, a: { qty: 2 } }] };
+    expect(compileFilter({ items: { $elemMatch: { qty: 2 } } })(doc)).toBe(true);
+    expect(compileFilter({ items: { $elemMatch: { qty: { $in: [2] } } } })(doc)).toBe(true);
+    expect(compileFilter({ items: { $elemMatch: { "a.qty": 2 } } })(doc)).toBe(true);
+    expect(compileFilter({ items: { $elemMatch: { qty: { $exists: false } } } })(doc)).toBe(false);
+    expect(compileFilter({ items: { $elemMatch: { $or: [{ qty: 2 }] } } })(doc)).toBe(true);
+  });
+
+  test("$elemMatch applies all scalar predicates to the same element", () => {
+    const filter = compileFilter({ scores: { $elemMatch: { $gte: 80, $lt: 85 } } });
+    expect(filter({ scores: [70, 82, 90] })).toBe(true);
+    expect(filter({ scores: [70, 85, 90] })).toBe(false);
+    expect(compileFilter({ tags: { $elemMatch: { $regex: "^a" } } })({ tags: ["ab", "c"] })).toBe(true);
+    expect(compileFilter({ tags: { $elemMatch: { $eq: null } } })({ tags: [null] })).toBe(true);
+    expect(compileFilter({ tags: { $elemMatch: { $not: { $eq: "a" } } } })({ tags: ["a"] })).toBe(false);
+  });
+
+  test("numeric path segments select a single element and preserve missing indexes", () => {
+    const doc = { items: [{ qty: 2 }, { qty: 5 }], scores: [70, 90, undefined] };
+    expect(compileFilter({ "items.0.qty": 2 })(doc)).toBe(true);
+    expect(compileFilter({ "items.0.qty": 5 })(doc)).toBe(false);
+    expect(compileFilter({ "items.qty": 5 })(doc)).toBe(true);
+    expect(compileFilter({ "scores.1": { $gt: 80 } })(doc)).toBe(true);
+    expect(compileFilter({ "scores.1": { $in: [90] } })(doc)).toBe(true);
+    expect(compileFilter({ "scores.2": { $exists: true } })(doc)).toBe(true);
+    expect(compileFilter({ "scores.3": { $exists: true } })(doc)).toBe(false);
+  });
+
+  test("$elemMatch respects array indexes in dotted paths", () => {
+    const filter = compileFilter({ "groups.0.tags": { $elemMatch: { $regex: "^a" } } });
+    expect(filter({ groups: [{ tags: ["ab"] }] })).toBe(true);
+    expect(filter({ groups: [{ tags: [] }, { tags: ["ab"] }] })).toBe(false);
+  });
+
   test("dot-path", () => {
     const filter = compileFilter({ "address.city": "NYC" });
     expect(filter({ address: { city: "NYC" } })).toBe(true);

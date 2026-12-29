@@ -99,7 +99,7 @@ interface StringOps {
 interface ArrayOps<E> {
   readonly $all?: readonly E[];
   readonly $size?: number;
-  readonly $elemMatch?: E extends Record<string, unknown> ? TypedQuery<E> : never;
+  readonly $elemMatch?: E extends Record<string, unknown> ? TypedQuery<E> : FieldCondition<E>;
 }
 
 /** Base operators available for all value types. */

@@ -33,7 +33,7 @@ export function assertComparableTypes(a: unknown, b: unknown, op: string): void 
 
 /**
  * Collect all values reachable via a dotted path, descending into arrays.
- * For multi-segment paths, arrays encountered mid-traversal are iterated.
+ * Arrays are traversed by index for numeric segments and iterated otherwise.
  */
 export function collectPath(root: unknown, segments: readonly string[]): unknown {
   // Fast path: direct traversal with no array allocation
@@ -48,14 +48,18 @@ export function collectPath(root: unknown, segments: readonly string[]): unknown
   return current;
 }
 
-function collectPathSlow(root: unknown, segments: readonly string[]): unknown {
+function isArrayIndex(segment: string): boolean {
+  return /^(0|[1-9]\d*)$/.test(segment) && Number(segment) < 2 ** 32 - 1;
+}
+
+function collectPathSlow(root: unknown, segments: readonly string[], missing: unknown = undefined): unknown {
   let targets: unknown[] = [root];
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i]!;
     const next: unknown[] = [];
     for (const t of targets) {
       if (t === null || t === undefined || typeof t !== "object") continue;
-      if (Array.isArray(t)) {
+      if (Array.isArray(t) && !isArrayIndex(seg)) {
         for (const el of t) {
           if (el !== null && el !== undefined && typeof el === "object") {
             if (seg in (el as Record<string, unknown>)) {
@@ -71,7 +75,7 @@ function collectPathSlow(root: unknown, segments: readonly string[]): unknown {
     }
     targets = next;
   }
-  if (targets.length === 0) return undefined;
+  if (targets.length === 0) return missing;
   if (targets.length === 1) return targets[0];
   return targets;
 }
@@ -81,40 +85,7 @@ function collectPathSlow(root: unknown, segments: readonly string[]): unknown {
  * Used by compilePathWithMissing for $exists semantics during array traversal.
  */
 export function collectPathWithMissing(root: unknown, segments: readonly string[]): unknown {
-  return collectPathSlowWithMissing(root, segments);
-}
-
-function collectPathSlowWithMissing(root: unknown, segments: readonly string[]): unknown {
-  let targets: unknown[] = [root];
-  let foundAny = false;
-  for (let i = 0; i < segments.length; i++) {
-    const seg = segments[i]!;
-    const next: unknown[] = [];
-    for (const t of targets) {
-      if (t === null || t === undefined || typeof t !== "object") continue;
-      if (Array.isArray(t)) {
-        for (const el of t) {
-          if (el !== null && el !== undefined && typeof el === "object") {
-            if (seg in (el as Record<string, unknown>)) {
-              next.push((el as Record<string, unknown>)[seg]);
-              foundAny = true;
-            }
-          }
-        }
-      } else {
-        if (seg in (t as Record<string, unknown>)) {
-          next.push((t as Record<string, unknown>)[seg]);
-          foundAny = true;
-        }
-      }
-    }
-    targets = next;
-    if (i < segments.length - 1) foundAny = false;
-  }
-  if (!foundAny) return PATH_MISSING;
-  if (targets.length === 0) return PATH_MISSING;
-  if (targets.length === 1) return targets[0];
-  return targets;
+  return collectPathSlow(root, segments, PATH_MISSING);
 }
 
 /** Resolve pre-split segments against an object (no validation, no array traversal). */
@@ -140,13 +111,13 @@ export function collectArrayLeaves(root: unknown, segments: readonly string[]): 
 
 function _collectArrayLeaves(results: unknown[][], current: unknown, segments: readonly string[], index: number): void {
   if (current === null || current === undefined || typeof current !== "object") return;
-  if (Array.isArray(current)) {
+  if (index >= segments.length) return;
+  if (Array.isArray(current) && !isArrayIndex(segments[index]!)) {
     for (const el of current) {
       _collectArrayLeaves(results, el, segments, index);
     }
     return;
   }
-  if (index >= segments.length) return;
   const val = (current as Record<string, unknown>)[segments[index]!];
   if (index === segments.length - 1) {
     // Leaf segment: only collect if it's an array
